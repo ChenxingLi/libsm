@@ -12,6 +12,9 @@ description = "A Rust Library of China's Standards of Encryption Algorithms (SM2
 keywords = ["cipher", "cryptography"]
 license = "Apache-2.0"
 
+edition = "2018"
+
+
 [dependencies]
 rand = "0.8"
 byteorder = "1.0.0"
@@ -20,10 +23,20 @@ num-traits = "0.2"
 num-integer = "0.1"
 yasna = { version = "0.4.0", features = [ "num-bigint" ]}
 lazy_static = "1.0"
+ethereum-types = "0.16"
 
 [dev-dependencies]
 hex = "0.4"
 base64 = "0.13.0"
+criterion = "0.5"
 
 [features]
 internal_benches = []
+
+[[bench]]
+name = "batch_benchmark"
+harness = false
+
+[[bench]]
+name = "sm2_benchmark"
+harness = false
