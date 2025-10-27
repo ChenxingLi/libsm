@@ -379,7 +379,7 @@ impl EccCtx {
 
         let k = FieldElem::from_biguint(&m);
 
-        self.mul_raw_naf(&k.value, p)
+        self.mul_raw_naf(&k.value(), p)
     }
 
     pub fn w_naf(&self, m: &[u32], w: usize, lst: &mut usize) -> [i8; 257] {
@@ -500,11 +500,13 @@ impl EccCtx {
         let k = FieldElem::from_biguint(&m);
         let mut q = self.zero();
 
+        let values = k.value();
+
         let mut i = 15;
         while i >= 0 {
             q = self.double(&q);
-            let k1 = EccCtx::compose_k(&k.value, i);
-            let k2 = EccCtx::compose_k(&k.value, i + 16);
+            let k1 = EccCtx::compose_k(&values, i);
+            let k2 = EccCtx::compose_k(&values, i + 16);
             let p1 = &TABLE_1[k1 as usize];
             let p2 = &TABLE_2[k2 as usize];
             q = self.add(&self.add(&q, p1), p2);
@@ -649,7 +651,7 @@ impl Point {
     }
 }
 
-use sm2::error::Sm2Error;
+use crate::sm2::error::Sm2Error;
 use std::fmt;
 
 impl fmt::Display for Point {
@@ -749,7 +751,7 @@ mod tests {
         let _num = BigUint::from(1122334455_u32) - BigUint::one();
 
         let k = FieldElem::from_biguint(&n);
-        let ret = curve.w_naf(&k.value, 5, &mut lst);
+        let ret = curve.w_naf(&k.value(), 5, &mut lst);
         let mut sum = BigUint::zero();
         let mut init = BigUint::from_str_radix(
             "10000000000000000000000000000000000000000000000000000000000000000",
@@ -842,10 +844,10 @@ mod tests {
 
 #[cfg(feature = "internal_benches")]
 mod internal_benches {
+    use crate::sm2::ecc::EccCtx;
+    use crate::sm2::field::FieldElem;
     use num_bigint::BigUint;
     use num_traits::Num;
-    use sm2::ecc::EccCtx;
-    use sm2::field::FieldElem;
 
     extern crate test;
 

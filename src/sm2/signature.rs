@@ -14,14 +14,14 @@
 
 use super::ecc::*;
 use super::field::FieldElem;
+use crate::sm3::hash::Sm3Hash;
 use num_bigint::BigUint;
 use num_traits::*;
-use sm3::hash::Sm3Hash;
 
 use yasna;
 
+use crate::sm2::error::Sm2Error;
 use byteorder::{BigEndian, WriteBytesExt};
-use sm2::error::Sm2Error;
 use std::fmt;
 
 pub type Pubkey = Point;
@@ -651,7 +651,7 @@ mod tests {
 
 #[cfg(feature = "internal_benches")]
 mod signature_benches {
-    use sm2::signature::SigCtx;
+    use crate::sm2::signature::SigCtx;
 
     extern crate test;
 

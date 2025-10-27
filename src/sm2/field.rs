@@ -14,43 +14,47 @@
 
 // Implementation of the prime field(SCA-256) used by SM2
 
-use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
+use crate::sm2::error::Sm2Error;
+use i256::U256;
 use num_bigint::BigUint;
 use num_traits::Num;
-use sm2::error::Sm2Error;
-use std::io::Cursor;
+use unroll::unroll_for_loops;
 
-pub struct FieldCtx {
-    modulus: FieldElem,
-    modulus_complete: FieldElem,
-}
+use super::utils::{u256_from_u32_be, u256_to_u32_be};
+
+pub struct FieldCtx;
+
+const MODULE: FieldElem = FieldElem(u256_from_u32_be([
+    0xffff_fffe,
+    0xffff_ffff,
+    0xffff_ffff,
+    0xffff_ffff,
+    0xffff_ffff,
+    0x0000_0000,
+    0xffff_ffff,
+    0xffff_ffff,
+]));
+
+const NEG_MODULE: FieldElem = FieldElem(u256_from_u32_be([
+    0x0000_0001,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+    0xffff_ffff,
+    0x0000_0000,
+    0x0000_0001,
+]));
 
 impl FieldCtx {
     pub fn new() -> FieldCtx {
-        // p = FFFFFFFE FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF 00000000 FFFFFFFF FFFFFFFF
-        //   = 2^256 - 2^224 - 2^96 + 2^64 -1
-        let modulus = FieldElem::new([
-            0xffff_fffe,
-            0xffff_ffff,
-            0xffff_ffff,
-            0xffff_ffff,
-            0xffff_ffff,
-            0x0000_0000,
-            0xffff_ffff,
-            0xffff_ffff,
-        ]);
-
-        let (modulus_complete, _borrow) = raw_sub(&FieldElem::zero(), &modulus);
-        FieldCtx {
-            modulus,
-            modulus_complete,
-        }
+        FieldCtx
     }
 
     pub fn add(&self, a: &FieldElem, b: &FieldElem) -> FieldElem {
         let (raw_sum, carry) = raw_add(a, b);
-        if carry == 1 || raw_sum >= self.modulus {
-            let (sum, _borrow) = raw_sub(&raw_sum, &self.modulus);
+        if carry == 1 || raw_sum >= MODULE {
+            let (sum, _borrow) = raw_sub(&raw_sum, &MODULE);
             sum
         } else {
             raw_sum
@@ -60,7 +64,7 @@ impl FieldCtx {
     pub fn sub(&self, a: &FieldElem, b: &FieldElem) -> FieldElem {
         let (raw_diff, borrow) = raw_sub(a, b);
         if borrow == 1 {
-            let (diff, _borrow) = raw_sub(&raw_diff, &self.modulus_complete);
+            let (diff, _borrow) = raw_sub(&raw_diff, &NEG_MODULE);
             diff
         } else {
             raw_diff
@@ -70,28 +74,23 @@ impl FieldCtx {
     // a quick algorithm to reduce elements on SCA-256 field
     // Reference:
     // http://ieeexplore.ieee.org/document/7285166/ for details
-    #[inline]
-    fn fast_reduction(&self, input: &[u32; 16]) -> FieldElem {
+    #[inline(always)]
+    fn fast_reduction(&self, (lo, hi): &(U256, U256)) -> FieldElem {
         let mut rs: [FieldElem; 10] = [FieldElem::zero(); 10];
-        let mut rx: [u32; 16] = [0; 16];
+        // let mut rx: [u32; 16] = [0; 16];
 
-        let mut i = 0;
-        while i < 16 {
-            rx[i] = input[15 - i];
+        let x = u256_to_u32_be(*hi);
 
-            i += 1;
-        }
-
-        rs[0] = FieldElem::new([rx[7], rx[6], rx[5], rx[4], rx[3], rx[2], rx[1], rx[0]]);
-        rs[1] = FieldElem::new([rx[15], 0, 0, 0, 0, 0, rx[15], rx[14]]);
-        rs[2] = FieldElem::new([rx[14], 0, 0, 0, 0, 0, rx[14], rx[13]]);
-        rs[3] = FieldElem::new([rx[13], 0, 0, 0, 0, 0, 0, 0]);
-        rs[4] = FieldElem::new([rx[12], 0, rx[15], rx[14], rx[13], 0, 0, rx[15]]);
-        rs[5] = FieldElem::new([rx[15], rx[15], rx[14], rx[13], rx[12], 0, rx[11], rx[10]]);
-        rs[6] = FieldElem::new([rx[11], rx[14], rx[13], rx[12], rx[11], 0, rx[10], rx[9]]);
-        rs[7] = FieldElem::new([rx[10], rx[11], rx[10], rx[9], rx[8], 0, rx[13], rx[12]]);
-        rs[8] = FieldElem::new([rx[9], 0, 0, rx[15], rx[14], 0, rx[9], rx[8]]);
-        rs[9] = FieldElem::new([rx[8], 0, 0, 0, rx[15], 0, rx[12], rx[11]]);
+        rs[0] = FieldElem(*lo);
+        rs[1] = FieldElem::new([x[0], 0, 0, 0, 0, 0, x[0], x[1]]);
+        rs[2] = FieldElem::new([x[1], 0, 0, 0, 0, 0, x[1], x[2]]);
+        rs[3] = FieldElem::new([x[2], 0, 0, 0, 0, 0, 0, 0]);
+        rs[4] = FieldElem::new([x[3], 0, x[0], x[1], x[2], 0, 0, x[0]]);
+        rs[5] = FieldElem::new([x[0], x[0], x[1], x[2], x[3], 0, x[4], x[5]]);
+        rs[6] = FieldElem::new([x[4], x[1], x[2], x[3], x[4], 0, x[5], x[6]]);
+        rs[7] = FieldElem::new([x[5], x[4], x[5], x[6], x[7], 0, x[2], x[3]]);
+        rs[8] = FieldElem::new([x[6], 0, 0, x[0], x[1], 0, x[6], x[7]]);
+        rs[9] = FieldElem::new([x[7], 0, 0, 0, x[0], 0, x[3], x[4]]);
 
         let mut carry: i32 = 0;
         let mut sum = FieldElem::zero();
@@ -129,10 +128,11 @@ impl FieldCtx {
         sum = rt;
         carry += rc as i32;
 
-        let mut part3 = FieldElem::zero();
-        let rt: u64 = u64::from(rx[8]) + u64::from(rx[9]) + u64::from(rx[13]) + u64::from(rx[14]);
-        part3.value[5] = (rt & 0xffff_ffff) as u32;
-        part3.value[4] = (rt >> 32) as u32;
+        // let mut part3 = FieldElem::zero();
+        let rt: u64 = u64::from(x[7]) + u64::from(x[6]) + u64::from(x[2]) + u64::from(x[1]);
+        // part3.value[5] = (rt & 0xffff_ffff) as u32;
+        // part3.value[4] = (rt >> 32) as u32;
+        let part3 = FieldElem(U256::from(rt) << 64);
 
         let (rt, rc) = raw_add(&sum, &rs[0]);
         sum = rt;
@@ -142,8 +142,14 @@ impl FieldCtx {
         sum = rt;
         carry -= rc as i32;
 
-        while carry > 0 || sum >= self.modulus {
-            let (rs, rb) = raw_sub(&sum, &self.modulus);
+        if carry > 0 {
+            let (rs, rb) = raw_add(&sum, &FieldElem(NEG_MODULE.0.mul_u32(carry as u32)));
+            sum = rs;
+            carry = rb as i32;
+        }
+
+        while carry > 0 || sum >= MODULE {
+            let (rs, rb) = raw_sub(&sum, &MODULE);
             sum = rs;
             carry -= rb as i32;
         }
@@ -174,7 +180,7 @@ impl FieldCtx {
         }
 
         let mut ru = *x;
-        let mut rv = self.modulus;
+        let mut rv = MODULE;
         let mut ra = FieldElem::from_num(1);
         let mut rc = FieldElem::zero();
 
@@ -184,7 +190,7 @@ impl FieldCtx {
                 if ra.is_even() {
                     ra = ra.div2(0);
                 } else {
-                    let (sum, car) = raw_add(&ra, &self.modulus);
+                    let (sum, car) = raw_add(&ra, &MODULE);
                     ra = sum.div2(car);
                 }
             }
@@ -194,7 +200,7 @@ impl FieldCtx {
                 if rc.is_even() {
                     rc = rc.div2(0);
                 } else {
-                    let (sum, car) = raw_add(&rc, &self.modulus);
+                    let (sum, car) = raw_add(&rc, &MODULE);
                     rc = sum.div2(car);
                 }
             }
@@ -211,30 +217,31 @@ impl FieldCtx {
     }
 
     pub fn neg(&self, x: &FieldElem) -> FieldElem {
-        self.sub(&self.modulus, x)
+        self.sub(&MODULE, x)
     }
 
+    #[unroll_for_loops]
+    #[allow(non_upper_case_globals, unused_assignments)]
     fn exp(&self, x: &FieldElem, n: &BigUint) -> FieldElem {
         let u = FieldElem::from_biguint(n);
 
         let mut q0 = FieldElem::from_num(1);
         let mut q1 = *x;
 
-        let mut i = 0;
-        while i < 256 {
-            let index = i as usize / 32;
-            let bit = 31 - i as usize % 32;
+        let u_value = u.value();
+
+        for i in 0..256 {
+            const index: usize = i as usize / 32;
+            const bit: usize = 31 - i as usize % 32;
 
             let sum = self.mul(&q0, &q1);
-            if (u.get_value(index) >> bit) & 0x01 == 0 {
+            if (u_value[index] >> bit) & 0x01 == 0 {
                 q1 = sum;
                 q0 = self.square(&q0);
             } else {
                 q0 = sum;
                 q1 = self.square(&q1);
             }
-
-            i += 1;
         }
         q0
     }
@@ -265,113 +272,29 @@ impl Default for FieldCtx {
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FieldElem {
-    pub value: [u32; 8],
-}
+pub struct FieldElem(pub U256);
 
 fn raw_add(a: &FieldElem, b: &FieldElem) -> (FieldElem, u32) {
-    let mut sum = FieldElem::zero();
-    let mut carry: u32 = 0;
-
-    let t_sum: u64 = u64::from(a.value[7]) + u64::from(b.value[7]) + u64::from(carry);
-    sum.value[7] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[6]) + u64::from(b.value[6]) + u64::from(carry);
-    sum.value[6] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[5]) + u64::from(b.value[5]) + u64::from(carry);
-    sum.value[5] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[4]) + u64::from(b.value[4]) + u64::from(carry);
-    sum.value[4] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[3]) + u64::from(b.value[3]) + u64::from(carry);
-    sum.value[3] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[2]) + u64::from(b.value[2]) + u64::from(carry);
-    sum.value[2] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[1]) + u64::from(b.value[1]) + u64::from(carry);
-    sum.value[1] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    let t_sum: u64 = u64::from(a.value[0]) + u64::from(b.value[0]) + u64::from(carry);
-    sum.value[0] = (t_sum & 0xffff_ffff) as u32;
-    carry = (t_sum >> 32) as u32;
-
-    (sum, carry)
+    let (sum, carry) = a.0.overflowing_add(b.0);
+    (FieldElem(sum), u32::from(carry))
 }
 
 fn raw_sub(a: &FieldElem, b: &FieldElem) -> (FieldElem, u32) {
-    let mut sum = FieldElem::new([0; 8]);
-    let mut borrow: u32 = 0;
-    let mut j = 0;
-    while j < 8 {
-        let i = 7 - j;
-        let t_sum: i64 = i64::from(a.value[i]) - i64::from(b.value[i]) - i64::from(borrow);
-        if t_sum < 0 {
-            sum.value[i] = (t_sum + (1 << 32)) as u32;
-            borrow = 1;
-        } else {
-            sum.value[i] = t_sum as u32;
-            borrow = 0;
-        }
-        j += 1;
-    }
-    (sum, borrow)
+    let (diff, borrow) = a.0.overflowing_sub(b.0);
+    (FieldElem(diff), u32::from(borrow))
 }
 
 #[inline(always)]
-fn u32_mul(a: u32, b: u32) -> (u64, u64) {
-    let uv = u64::from(a) * u64::from(b);
-    let u = uv >> 32;
-    let v = uv & 0xffff_ffff;
-    (u, v)
-}
-
-fn raw_mul(a: &FieldElem, b: &FieldElem) -> [u32; 16] {
-    let mut local: u64 = 0;
-    let mut carry: u64 = 0;
-    let mut ret: [u32; 16] = [0; 16];
-
-    let mut ret_idx = 0;
-    while ret_idx < 15 {
-        let index = 15 - ret_idx;
-        let mut a_idx = 0;
-        while a_idx < 8 {
-            if a_idx > ret_idx {
-                break;
-            }
-            let b_idx = ret_idx - a_idx;
-            if b_idx < 8 {
-                let (hi, lo) = u32_mul(a.value[7 - a_idx], b.value[7 - b_idx]);
-                local += lo;
-                carry += hi;
-            }
-
-            a_idx += 1;
-        }
-        carry += local >> 32;
-        local &= 0xffff_ffff;
-        ret[index] = local as u32;
-        local = carry;
-        carry = 0;
-
-        ret_idx += 1;
-    }
-    ret[0] = local as u32;
-    ret
+fn raw_mul(a: &FieldElem, b: &FieldElem) -> (U256, U256) {
+    U256::widening_mul(a.0, b.0)
+    // let [lo, hi]: [[u64; 4]; 2] = unsafe { std::mem::transmute(prod.0) };
+    // (U256(lo), U256(hi))
 }
 
 impl FieldElem {
-    pub fn new(x: [u32; 8]) -> FieldElem {
-        FieldElem { value: x }
+    #[inline(always)]
+    pub const fn new(x: [u32; 8]) -> FieldElem {
+        FieldElem(u256_from_u32_be(x))
     }
 
     pub fn from_slice(x: &[u32]) -> FieldElem {
@@ -386,46 +309,34 @@ impl FieldElem {
 
     #[inline]
     pub fn is_zero(&self) -> bool {
-        self.value == [0; 8]
+        self.0 == U256::MIN
     }
 
     pub fn div2(&self, carry: u32) -> FieldElem {
-        let mut ret = FieldElem::zero();
-        let mut carry = carry;
-
-        let mut i = 0;
-        while i < 8 {
-            ret.value[i] = (carry << 31) + (self.value[i] >> 1);
-            carry = self.value[i] & 0x01;
-
-            i += 1;
+        let mut ans: U256 = self.0 >> 1;
+        const MASK: U256 = U256::wrapping_shl(U256::from_u32(1), 255);
+        if carry > 0 {
+            ans |= MASK;
         }
-        ret
+
+        FieldElem(ans)
     }
 
     pub fn is_even(&self) -> bool {
-        self.value[7] & 0x01 == 0
+        self.0.get_limb(0) & 0x1 == 0
     }
 
     // Conversions
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut ret: Vec<u8> = Vec::new();
-        for i in 0..8 {
-            ret.write_u32::<BigEndian>(self.value[i]).unwrap();
-        }
-        ret
+        self.0.to_be_bytes().to_vec()
     }
     pub fn from_bytes(x: &[u8]) -> FieldElem {
         if x.len() != 32 {
             panic!("a SCA-256 field element must be 32-byte long");
         }
-        let mut elem = FieldElem::zero();
-        let mut c = Cursor::new(x);
-        for i in 0..8 {
-            let x = c.read_u32::<BigEndian>().unwrap();
-            elem.value[i] = x;
-        }
-        elem
+        let mut arr: [u8; 32] = [0; 32];
+        arr.copy_from_slice(&x[..]);
+        FieldElem(U256::from_be_bytes(arr))
     }
 
     pub fn to_biguint(&self) -> BigUint {
@@ -441,11 +352,7 @@ impl FieldElem {
     }
 
     pub fn from_num(x: u64) -> FieldElem {
-        let mut arr: [u32; 8] = [0; 8];
-        arr[7] = (x & 0xffff_ffff) as u32;
-        arr[6] = (x >> 32) as u32;
-
-        FieldElem::new(arr)
+        FieldElem(U256::from(x))
     }
 
     pub fn to_str(&self, radix: u32) -> String {
@@ -454,7 +361,19 @@ impl FieldElem {
     }
 
     pub fn get_value(&self, i: usize) -> u32 {
-        self.value[i]
+        let offset = 7 - i;
+        let (idx, lo) = (offset >> 1, offset == 0);
+
+        let limb = self.0.get_limb(idx);
+        if lo {
+            (limb & 0xffff_ffff) as u32
+        } else {
+            (limb >> 32) as u32
+        }
+    }
+
+    pub fn value(&self) -> [u32; 8] {
+        u256_to_u32_be(self.0)
     }
 }
 
@@ -474,7 +393,7 @@ mod tests {
         let c1 = FieldElem::from_num(0x1_0000_0000);
         assert!(c == c1);
 
-        let b1 = ctx.add(&ctx.modulus, &b);
+        let b1 = ctx.add(&MODULE, &b);
         assert!(b1 == b);
     }
 
@@ -483,7 +402,7 @@ mod tests {
         let ctx = FieldCtx::new();
 
         let a = FieldElem::from_num(0xffff_ffff);
-        let a1 = ctx.sub(&a, &ctx.modulus);
+        let a1 = ctx.sub(&a, &MODULE);
         assert!(a == a1);
     }
 
@@ -495,9 +414,9 @@ mod tests {
         }
 
         let ret = FieldElem::new(buf);
-        let ctx = FieldCtx::new();
-        if ret >= ctx.modulus {
-            let (ret, _borrow) = raw_sub(&ret, &ctx.modulus);
+        let _ctx = FieldCtx::new();
+        if ret >= MODULE {
+            let (ret, _borrow) = raw_sub(&ret, &MODULE);
             return ret;
         }
         ret
@@ -520,7 +439,7 @@ mod tests {
     #[test]
     fn test_mul() {
         let ctx = FieldCtx::new();
-        let x = raw_mul(&ctx.modulus, &ctx.modulus);
+        let x = raw_mul(&MODULE, &MODULE);
         let y = ctx.fast_reduction(&x);
         assert!(y.is_zero());
     }
