@@ -12,7 +12,7 @@ description = "A Rust Library of China's Standards of Encryption Algorithms (SM2
 keywords = ["cipher", "cryptography"]
 license = "Apache-2.0"
 
-edition = "2018"
+edition = "2021"
 
 
 [dependencies]
@@ -24,11 +24,15 @@ num-integer = "0.1"
 yasna = { version = "0.4.0", features = [ "num-bigint" ]}
 lazy_static = "1.0"
 ethereum-types = "0.16"
+unroll = "0.1.5"
 
 [dev-dependencies]
 hex = "0.4"
 base64 = "0.13.0"
 criterion = "0.5"
+
+[profile.bench]
+debug = true
 
 [features]
 internal_benches = []

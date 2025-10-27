@@ -17,7 +17,7 @@
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use num_bigint::BigUint;
 use num_traits::Num;
-use sm2::error::Sm2Error;
+use crate::sm2::error::Sm2Error;
 use std::io::Cursor;
 
 pub struct FieldCtx {

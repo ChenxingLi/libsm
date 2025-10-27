@@ -649,7 +649,7 @@ impl Point {
     }
 }
 
-use sm2::error::Sm2Error;
+use crate::sm2::error::Sm2Error;
 use std::fmt;
 
 impl fmt::Display for Point {
@@ -844,8 +844,8 @@ mod tests {
 mod internal_benches {
     use num_bigint::BigUint;
     use num_traits::Num;
-    use sm2::ecc::EccCtx;
-    use sm2::field::FieldElem;
+    use crate::sm2::ecc::EccCtx;
+    use crate::sm2::field::FieldElem;
 
     extern crate test;
 

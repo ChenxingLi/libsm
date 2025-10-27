@@ -1,6 +1,6 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use ethereum_types::U256;
-use libsm::sm2::field::{FieldCtx, FieldElem};
+use libsm::sm2::{ecc::{EccCtx, Point}, field::{FieldCtx, FieldElem}};
 
 mod libsm_bench {
     use libsm::sm2::signature::{Pubkey, Seckey, SigCtx, Signature};
@@ -80,11 +80,22 @@ fn benchmark_u256_mul(c: &mut Criterion) {
     });
 }
 
+fn benchmark_ecc_add(c: &mut Criterion) {
+    let ctx = EccCtx::new();
+    let x = ctx.generator();
+    let y = ctx.generator();
+
+    c.bench_function("ecc_add", |b| {
+        b.iter(|| black_box(ctx.add(&x, &y)))
+    });
+}
+
 criterion_group!(
     benches,
     // benchmark_libsm_sign,
-    benchmark_u256_mul,
-    benchmark_libsm_field,
+    // benchmark_u256_mul,
+    // benchmark_libsm_field,
+    benchmark_ecc_add,
     benchmark_libsm_verify,
 );
 criterion_main!(benches);
