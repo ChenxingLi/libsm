@@ -14,14 +14,14 @@
 
 use super::ecc::*;
 use super::field::FieldElem;
+use crate::sm3::hash::Sm3Hash;
 use num_bigint::BigUint;
 use num_traits::*;
-use crate::sm3::hash::Sm3Hash;
 
 use yasna;
 
-use byteorder::{BigEndian, WriteBytesExt};
 use crate::sm2::error::Sm2Error;
+use byteorder::{BigEndian, WriteBytesExt};
 use std::fmt;
 
 pub type Pubkey = Point;
