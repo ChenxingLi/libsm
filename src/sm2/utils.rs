@@ -20,3 +20,14 @@ pub fn u256_to_u32_be(input: U256) -> [u32; 8] {
     }
     output
 }
+
+#[unroll_for_loops]
+#[inline(always)]
+pub fn u256_to_u32_le_upscale(input: U256) -> [u64; 8] {
+    let mut output = [0; 8];
+    for i in 0..4 {
+        output[2 * i] = (input.get_limb(i) & 0xffff_ffff) as u64;
+        output[1 + 2 * i] = (input.get_limb(i) >> 32) as u64;
+    }
+    output
+}

@@ -14,7 +14,7 @@
 
 // Implementation of the prime field(SCA-256) used by SM2
 
-use crate::sm2::error::Sm2Error;
+use crate::sm2::{error::Sm2Error, utils::u256_to_u32_le_upscale};
 use i256::U256;
 use num_bigint::BigUint;
 use num_traits::Num;
@@ -71,89 +71,58 @@ impl FieldCtx {
         }
     }
 
-    // a quick algorithm to reduce elements on SCA-256 field
-    // Reference:
-    // http://ieeexplore.ieee.org/document/7285166/ for details
     #[inline(always)]
     fn fast_reduction(&self, (lo, hi): &(U256, U256)) -> FieldElem {
-        let mut rs: [FieldElem; 10] = [FieldElem::zero(); 10];
-        // let mut rx: [u32; 16] = [0; 16];
+        // convert to u32 list in little-endian, upscale the type to u64 ([u64;8])
+        let x = u256_to_u32_le_upscale(*hi);
 
-        let x = u256_to_u32_be(*hi);
+        let x67 = x[6] + x[7];
+        let x567 = x[5] + x67;
+        let x4567 = x[4] + x567;
+        let x34567 = x[3] + x4567;
 
-        rs[0] = FieldElem(*lo);
-        rs[1] = FieldElem::new([x[0], 0, 0, 0, 0, 0, x[0], x[1]]);
-        rs[2] = FieldElem::new([x[1], 0, 0, 0, 0, 0, x[1], x[2]]);
-        rs[3] = FieldElem::new([x[2], 0, 0, 0, 0, 0, 0, 0]);
-        rs[4] = FieldElem::new([x[3], 0, x[0], x[1], x[2], 0, 0, x[0]]);
-        rs[5] = FieldElem::new([x[0], x[0], x[1], x[2], x[3], 0, x[4], x[5]]);
-        rs[6] = FieldElem::new([x[4], x[1], x[2], x[3], x[4], 0, x[5], x[6]]);
-        rs[7] = FieldElem::new([x[5], x[4], x[5], x[6], x[7], 0, x[2], x[3]]);
-        rs[8] = FieldElem::new([x[6], 0, 0, x[0], x[1], 0, x[6], x[7]]);
-        rs[9] = FieldElem::new([x[7], 0, 0, 0, x[0], 0, x[3], x[4]]);
+        let x16 = x[1] + x[6];
+        let x05 = x[0] + x[5];
+        let x27 = x[2] + x[7];
 
-        let mut carry: i32 = 0;
-        let mut sum = FieldElem::zero();
+        let y6 = x[3] + x67;
+        let y5 = x27 + x567;
+        let y4 = x16 + x4567;
+        let y3 = x05 + x34567;
+        let y2n = x05 + x16;
+        let y1 = y4 + x27 + x[3];
+        let y0 = y1 + x05;
+        let y7 = y0 + x[4] + x[7];
 
-        let (rt, rc) = raw_add(&sum, &rs[1]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[2]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[3]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[4]);
-        sum = rt;
-        carry += rc as i32;
+        let mut sum = *lo;
+        let mut carry = y7 >> 32;
 
-        let (rt, rc) = raw_add(&sum, &sum);
-        sum = rt;
-        carry = carry * 2 + rc as i32;
+        let y_hi = U256::from_be_limbs([y7, y5, y3, y1]) << 32;
+        let y_lo = U256::from_be_limbs([y6, y4, !y2n, y0]);
 
-        let (rt, rc) = raw_add(&sum, &rs[5]);
+        let (rt, rc) = sum.overflowing_add(y_lo);
         sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[6]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[7]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[8]);
-        sum = rt;
-        carry += rc as i32;
-        let (rt, rc) = raw_add(&sum, &rs[9]);
-        sum = rt;
-        carry += rc as i32;
+        carry += u64::from(rc);
 
-        // let mut part3 = FieldElem::zero();
-        let rt: u64 = u64::from(x[7]) + u64::from(x[6]) + u64::from(x[2]) + u64::from(x[1]);
-        // part3.value[5] = (rt & 0xffff_ffff) as u32;
-        // part3.value[4] = (rt >> 32) as u32;
-        let part3 = FieldElem(U256::from(rt) << 64);
-
-        let (rt, rc) = raw_add(&sum, &rs[0]);
+        let (rt, rc) = sum.overflowing_add(y_hi);
         sum = rt;
-        carry += rc as i32;
+        carry += u64::from(rc);
 
-        let (rt, rc) = raw_sub(&sum, &part3);
+        let (rt, rc) = sum.overflowing_sub(U256::from_be_limbs([0, 0, u64::MAX, 0]));
         sum = rt;
-        carry -= rc as i32;
+        carry -= u64::from(rc);
 
-        if carry > 0 {
-            let (rs, rb) = raw_add(&sum, &FieldElem(NEG_MODULE.0.mul_u32(carry as u32)));
+        let comp = U256::from_be_limbs([carry << 32, 0, (carry << 32) - carry, carry]);
+        let (rt, rc) = sum.overflowing_add(comp);
+        sum = rt;
+        carry = u64::from(rc);
+
+        while carry > 0 || sum >= MODULE.0 {
+            let (rs, rb) = sum.overflowing_sub(MODULE.0);
             sum = rs;
-            carry = rb as i32;
+            carry -= rb as u64;
         }
-
-        while carry > 0 || sum >= MODULE {
-            let (rs, rb) = raw_sub(&sum, &MODULE);
-            sum = rs;
-            carry -= rb as i32;
-        }
-        sum
+        FieldElem(sum)
     }
 
     pub fn mul(&self, a: &FieldElem, b: &FieldElem) -> FieldElem {
