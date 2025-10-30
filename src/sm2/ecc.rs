@@ -232,6 +232,18 @@ impl EccCtx {
         Ok(p)
     }
 
+    fn new_jacobian_unchecked(&self, x: &FieldElem, y: &FieldElem, z: &FieldElem) -> Point {
+        if cfg!(debug_assertions) {
+            self.new_jacobian(x, y, z).unwrap()
+        } else {
+            Point {
+                x: *x,
+                y: *y,
+                z: *z,
+            }
+        }
+    }
+
     pub fn generator(&self) -> Point {
         let x = FieldElem::new([
             0x32c4_ae2c,
@@ -265,7 +277,7 @@ impl EccCtx {
         let y = FieldElem::from_num(1);
         let z = FieldElem::zero();
 
-        self.new_jacobian(&x, &y, &z).unwrap()
+        self.new_jacobian_unchecked(&x, &y, &z)
     }
 
     pub fn to_affine(&self, p: &Point) -> (FieldElem, FieldElem) {
@@ -282,10 +294,7 @@ impl EccCtx {
 
     pub fn neg(&self, p: &Point) -> Point {
         let neg_y = self.fctx.neg(&p.y);
-        match self.new_jacobian(&p.x, &neg_y, &p.z) {
-            Ok(neg_p) => neg_p,
-            Err(e) => panic!("{}", e),
-        }
+        self.new_jacobian_unchecked(&p.x, &neg_y, &p.z)
     }
 
     //add-1998-cmo-2 curve_add 13m+4s
@@ -315,10 +324,7 @@ impl EccCtx {
         let r = ctx.sub(&s2, &s1);
         let v = ctx.mul(&u1, &hh);
 
-        let x3 = ctx.sub(
-            &ctx.sub(&ctx.square(&r), &hhh),
-            &ctx.mul(&FieldElem::from_num(2), &v),
-        );
+        let x3 = ctx.sub(&ctx.sub(&ctx.square(&r), &hhh), &ctx.shl(&v, 1));
 
         let rvx3 = ctx.mul(&r, &ctx.sub(&v, &x3));
         let s1hhh = ctx.mul(&s1, &hhh);
@@ -353,19 +359,16 @@ impl EccCtx {
         let xx = ctx.square(&p.x);
         let yy = ctx.square(&p.y);
         let zz = ctx.square(&p.z);
-        let yy8 = ctx.mul(&FieldElem::from_num(8), &ctx.square(&yy));
+        let yy8 = ctx.shl(&ctx.square(&yy), 3);
 
-        let s = ctx.mul(&FieldElem::from_num(4), &ctx.mul(&p.x, &yy));
-        let m = ctx.add(
-            &ctx.mul(&FieldElem::from_num(3), &xx),
-            &ctx.mul(&self.a, &ctx.square(&zz)),
-        );
+        let s = ctx.shl(&ctx.mul(&p.x, &yy), 2);
+        let m = ctx.add(&ctx.mul3(&xx), &ctx.mul(&self.a, &ctx.square(&zz)));
 
-        let x3 = ctx.sub(&ctx.square(&m), &ctx.mul(&FieldElem::from_num(2), &s));
+        let x3 = ctx.sub(&ctx.square(&m), &ctx.shl(&s, 1));
 
         let y3 = ctx.sub(&ctx.mul(&m, &ctx.sub(&s, &x3)), &yy8);
 
-        let z3 = ctx.mul(&FieldElem::from_num(2), &ctx.mul(&p.y, &p.z));
+        let z3 = ctx.shl(&ctx.mul(&p.y, &p.z), 1);
 
         Point {
             x: x3,

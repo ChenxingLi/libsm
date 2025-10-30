@@ -74,25 +74,24 @@ impl FieldCtx {
     #[inline(always)]
     fn fast_reduction(&self, (lo, hi): &(U256, U256)) -> FieldElem {
         // convert to u32 list in little-endian, upscale the type to u64 ([u64;8])
-        let x = u256_to_u32_le_upscale(*hi);
+        let [x0, x1, x2, x3, x4, x5, x6, x7] = u256_to_u32_le_upscale(*hi);
 
-        let x67 = x[6] + x[7];
-        let x567 = x[5] + x67;
-        let x4567 = x[4] + x567;
-        let x34567 = x[3] + x4567;
+        let x67 = x6 + x7;
+        let x567 = x5 + x67;
+        let x4567 = x4 + x567;
+        let x34567 = x3 + x4567;
+        let x05 = x0 + x5;
+        let x16 = x1 + x6;
+        let x27 = x2 + x7;
 
-        let x16 = x[1] + x[6];
-        let x05 = x[0] + x[5];
-        let x27 = x[2] + x[7];
-
-        let y6 = x[3] + x67;
+        let y6 = x3 + x67;
         let y5 = x27 + x567;
         let y4 = x16 + x4567;
         let y3 = x05 + x34567;
         let y2n = x05 + x16;
-        let y1 = y4 + x27 + x[3];
+        let y1 = y4 + x27 + x3;
         let y0 = y1 + x05;
-        let y7 = y0 + x[4] + x[7];
+        let y7 = y0 + x4 + x7;
 
         let mut sum = *lo;
         let mut carry = y7 >> 32;
@@ -100,29 +99,35 @@ impl FieldCtx {
         let y_hi = U256::from_be_limbs([y7, y5, y3, y1]) << 32;
         let y_lo = U256::from_be_limbs([y6, y4, !y2n, y0]);
 
+        let (rt, rc) = sum.overflowing_sub(U256::from_be_limbs([0, 0, u64::MAX, 0]));
+        sum = rt;
+        carry = carry.overflowing_sub(u64::from(rc)).0;
+
         let (rt, rc) = sum.overflowing_add(y_lo);
         sum = rt;
-        carry += u64::from(rc);
+        carry = carry.overflowing_add(u64::from(rc)).0;
 
         let (rt, rc) = sum.overflowing_add(y_hi);
         sum = rt;
-        carry += u64::from(rc);
+        carry = carry.overflowing_add(u64::from(rc)).0;
 
-        let (rt, rc) = sum.overflowing_sub(U256::from_be_limbs([0, 0, u64::MAX, 0]));
-        sum = rt;
-        carry -= u64::from(rc);
+        Self::reduce_carry(carry as u32, &mut sum);
+        FieldElem(sum)
+    }
 
+    #[inline(always)]
+    fn reduce_carry(carry: u32, val: &mut U256) {
+        let carry = carry as u64;
         let comp = U256::from_be_limbs([carry << 32, 0, (carry << 32) - carry, carry]);
-        let (rt, rc) = sum.overflowing_add(comp);
-        sum = rt;
-        carry = u64::from(rc);
+        let (rt, rc) = val.overflowing_add(comp);
+        *val = rt;
+        let mut carry = u64::from(rc);
 
-        while carry > 0 || sum >= MODULE.0 {
-            let (rs, rb) = sum.overflowing_sub(MODULE.0);
-            sum = rs;
+        while carry > 0 || *val >= MODULE.0 {
+            let (rs, rb) = val.overflowing_sub(MODULE.0);
+            *val = rs;
             carry -= rb as u64;
         }
-        FieldElem(sum)
     }
 
     pub fn mul(&self, a: &FieldElem, b: &FieldElem) -> FieldElem {
@@ -131,13 +136,30 @@ impl FieldCtx {
     }
 
     #[inline(always)]
+    pub fn shl(&self, a: &FieldElem, bits: u32) -> FieldElem {
+        assert!(bits <= 32);
+        if bits == 1 {
+            return self.add(&a, &a);
+        }
+        let mut ans = a.0 << bits;
+        let carry = a.0.get_limb(3) >> (64 - bits);
+        Self::reduce_carry(carry as u32, &mut ans);
+        FieldElem(ans)
+    }
+
+    #[inline(always)]
+    pub fn mul3(&self, a: &FieldElem) -> FieldElem {
+        self.add(&self.shl(a, 1), &a)
+    }
+
     pub fn square(&self, a: &FieldElem) -> FieldElem {
-        self.mul(a, a)
+        let raw_prod = raw_mul(a, a);
+        self.fast_reduction(&raw_prod)
     }
 
     #[inline(always)]
     pub fn cubic(&self, a: &FieldElem) -> FieldElem {
-        self.mul(a, &self.mul(a, a))
+        self.mul(a, &self.square(a))
     }
 
     // Extended Eulidean Algorithm(EEA) to calculate x^(-1) mod p
